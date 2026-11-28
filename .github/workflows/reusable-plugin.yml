@@ -68,10 +68,18 @@ jobs:
       - name: Hydrate Sibling Plugin APIs from GitHub Releases
         if: inputs.sibling_deps != ''
         env:
-          GH_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN != '' && secrets.PACKAGES_READ_TOKEN || github.token }}
+          CUSTOM_PAT: ${{ secrets.PACKAGES_READ_TOKEN }}
+          DEFAULT_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
+          if [ -n "${CUSTOM_PAT:-}" ]; then
+            echo "Auth mode: PACKAGES_READ_TOKEN secret is PRESENT (len=${#CUSTOM_PAT})"
+            TOKEN="$CUSTOM_PAT"
+          else
+            echo "Auth mode: PACKAGES_READ_TOKEN secret is EMPTY — falling back to github.token"
+            TOKEN="$DEFAULT_TOKEN"
+          fi
           ORG="${GITHUB_REPOSITORY%%/*}"
           IFS=',' read -ra DEPS <<< "${{ inputs.sibling_deps }}"
           for entry in "${DEPS[@]}"; do
@@ -80,10 +88,18 @@ jobs:
             IFS=':' read -r repo tag groupId artifactId ver <<< "$entry"
             rm -rf "/tmp/sib-${repo}" && mkdir -p "/tmp/sib-${repo}"
             echo "Fetching ${ORG}/${repo}@${tag} -> ${groupId}:${artifactId}:${ver}"
-            gh release download "$tag" --repo "${ORG}/${repo}" --pattern "*.jar" --dir "/tmp/sib-${repo}" --clobber
-            jar_file="$(ls "/tmp/sib-${repo}"/*.jar | head -n 1)"
+            api_url="https://api.github.com/repos/${ORG}/${repo}/releases/tags/${tag}"
+            http_code="$(curl -sS -o /tmp/rel.json -w '%{http_code}' -H "Authorization: Bearer ${TOKEN}" -H "Accept: application/vnd.github+json" "$api_url")"
+            if [ "$http_code" != "200" ]; then
+              echo "ERROR: GitHub API returned HTTP $http_code for $api_url"
+              cat /tmp/rel.json || true
+              exit 1
+            fi
+            asset_url="$(jq -r '.assets[] | select(.name | endswith(".jar")) | .url' /tmp/rel.json | head -n 1)"
+            asset_name="$(jq -r '.assets[] | select(.name | endswith(".jar")) | .name' /tmp/rel.json | head -n 1)"
+            curl -fsSL -L -H "Authorization: Bearer ${TOKEN}" -H "Accept: application/octet-stream" -o "/tmp/sib-${repo}/${asset_name}" "$asset_url"
             mvn -B -ntp install:install-file \
-              -Dfile="$jar_file" \
+              -Dfile="/tmp/sib-${repo}/${asset_name}" \
               -DgroupId="$groupId" \
               -DartifactId="$artifactId" \
               -Dversion="$ver" \
@@ -193,6 +209,8 @@ jobs:
 
       - name: Create GitHub Release
         if: steps.meta.outputs.is_tag == 'true' && inputs.create_github_release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
