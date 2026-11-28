@@ -57,7 +57,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GITHUB_PACKAGES_USER: ${{ github.actor }}
-      GITHUB_PACKAGES_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN != '' && secrets.PACKAGES_READ_TOKEN || secrets.GITHUB_TOKEN }}
+      GITHUB_PACKAGES_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN != '' && secrets.PACKAGES_READ_TOKEN || github.token }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -182,7 +182,7 @@ jobs:
       - name: Publish API to GitHub Packages Maven (Maven)
         if: steps.meta.outputs.is_tag == 'true' && inputs.publish_maven_package && inputs.build_tool == 'maven'
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           REPO_LOWER="$(printf '%s' "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
@@ -194,7 +194,7 @@ jobs:
       - name: Publish API to GitHub Packages Maven (Gradle)
         if: steps.meta.outputs.is_tag == 'true' && inputs.publish_maven_package && inputs.build_tool == 'gradle'
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           ./gradlew --no-daemon \
