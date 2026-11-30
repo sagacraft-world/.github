@@ -43,9 +43,17 @@ on:
         required: false
         type: boolean
         default: true
+      network_repo:
+        description: "After a release, ask this network repo to open a lock-bump PR (repository_dispatch plugin-released). Empty = off."
+        required: false
+        type: string
+        default: "sagacraft-world/sagacraft-network"
     secrets:
       PACKAGES_READ_TOKEN:
         description: "Fine-grained PAT (Contents: Read-only on sagacraft-world) to fetch private sibling Release JARs"
+        required: false
+      NETWORK_CI_TOKEN:
+        description: "Fine-grained PAT with Contents: write on network_repo, used only to send the plugin-released dispatch"
         required: false
 
 permissions:
@@ -221,3 +229,19 @@ jobs:
           files: |
             ${{ steps.artifact.outputs.jar_path }}
             ${{ steps.artifact.outputs.sha_path }}
+
+      - name: Ask the network repo for a lock-bump PR
+        if: steps.meta.outputs.is_tag == 'true' && inputs.create_github_release && inputs.network_repo != ''
+        env:
+          TOKEN: ${{ secrets.NETWORK_CI_TOKEN }}
+          NETWORK_REPO: ${{ inputs.network_repo }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        shell: bash
+        run: |
+          if [ -z "${TOKEN:-}" ]; then
+            echo "::notice::NETWORK_CI_TOKEN not passed — skipping the lock-bump dispatch to ${NETWORK_REPO}"
+            exit 0
+          fi
+          payload="$(jq -nc --arg repo "$GITHUB_REPOSITORY" --arg tag "$TAG" '{event_type:"plugin-released",client_payload:{repo:$repo,tag:$tag}}')"
+          curl -fsS -X POST -H "Authorization: Bearer ${TOKEN}" -H "Accept: application/vnd.github+json"             "https://api.github.com/repos/${NETWORK_REPO}/dispatches" -d "$payload"
+          echo "Requested a lock-bump PR in ${NETWORK_REPO} for ${GITHUB_REPOSITORY}@${TAG}"
